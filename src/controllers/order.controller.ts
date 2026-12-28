@@ -25,9 +25,17 @@ export const cancelOrder = async (req: Request, res: Response) => {
   const order = await Order.findById(req.params.id);
   if (!order) return res.status(404).json({ message: "Order not found" });
 
-  await redis.incr(`stock:${order.productId}`);
+  if (order.userId?.toString() !== req.user!.id) {
+    return res.status(403).json({ message: "Forbidden" });
+  }
+
+  if (order.status === "CANCELLED") {
+    return res.status(400).json({ message: "Order already cancelled" });
+  }
+
   order.status = "CANCELLED";
   await order.save();
+  await redis.incr(`stock:${order.productId}`);
 
-  res.json({ message: "Order cancelled" });
+  return res.json({ message: "Order cancelled" });
 };

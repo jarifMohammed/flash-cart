@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "ts-node-dev --respawn --transpile-only src/server.ts",
     "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "rm -rf dist-test && tsc -p tsconfig.test.json && NODE_ENV=test node --test dist-test/tests/*.test.js",
     "start": "node dist/server.js"
   },
   "keywords": [],

@@ -17,13 +17,22 @@ export const getStock = async (req: Request, res: Response) => {
   return res.json({ stock: Number(stock ?? 0) });
 };
 
+// Atomic check-and-decrement prevents negative stock and crash leaks between DECR/INCR.
+const RESERVE_STOCK_LUA = `
+local current = tonumber(redis.call("GET", KEYS[1]) or "0")
+if current <= 0 then
+  return 0
+end
+redis.call("DECR", KEYS[1])
+return 1
+`;
+
 // reserve item
 export const reserveStock = async (req: Request, res: Response) => {
   const key = `stock:${req.params.id}`;
-  const stock = await redis.decr(key);
+  const reserved = await redis.eval(RESERVE_STOCK_LUA, 1, key);
 
-  if (stock < 0) {
-    await redis.incr(key);
+  if (Number(reserved) !== 1) {
     return res.status(400).json({ message: "Out of stock" });
   }
 

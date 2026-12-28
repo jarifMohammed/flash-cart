@@ -15,6 +15,7 @@ The project demonstrates real world backend concepts such as:
 ![MongoDB](https://img.shields.io/badge/mongodb-darkgreen)
 ![Redis](https://img.shields.io/badge/redis-red)
 ![Docker](https://img.shields.io/badge/docker-blue)
+[![CI](https://github.com/jarifMohammed/flash-cart/actions/workflows/ci.yml/badge.svg)](https://github.com/jarifMohammed/flash-cart/actions/workflows/ci.yml)
 
 ![Flash-cart-image](./images/flash-cart.png)
 
@@ -158,12 +159,45 @@ Services:
 
 - Product views tracked → Redis Sorted Set
 
-## Security Features
+## Security & Reliability Features
 
-- JWT authentication
-- Role‑based authorization
-- Redis atomic inventory handling
-- Admin only protected routes
+- JWT authentication and role‑based authorization
+- Atomic Redis Lua script (`EVAL`) for stock reservation (eliminates negative-stock race conditions and crash leaks between `DECR`/`INCR`)
+- Order cancellation ownership check and double-cancel guard before restoring inventory
+- Cache-penetration guard returning `404` without caching missing products
+- Duplicate registration short-circuit and password hash redaction from API responses
+- Lazy Redis connection with error handler to keep startup deterministic and unit tests isolated
+
+## Testing & CI
+
+Tests run on Node's built-in `node:test` runner with zero extra test dependencies. GitHub Actions (`.github/workflows/ci.yml`) executes typecheck, production build, and the full test suite on every push and pull request.
+
+```bash
+npm run typecheck
+npm run build
+npm test
+```
+
+## Demo & Walkthrough
+
+> **Walkthrough Video:** _Add your 60-second Loom / YouTube walkthrough URL here once recorded._
+
+### Quick API Walkthrough
+
+```bash
+# 1. Health check
+curl http://localhost:8000/
+
+# 2. Register & authenticate
+curl -X POST http://localhost:8000/api/v1/auth/signup \
+  -H "Content-Type: application/json" \
+  -d '{"email":"buyer@example.com","password":"password123"}'
+
+# 3. Check real-time stock & reserve atomically (requires Bearer token)
+curl http://localhost:8000/api/v1/sales/stock/<productId>
+curl -X POST http://localhost:8000/api/v1/sales/reserve/<productId> \
+  -H "Authorization: Bearer <token>"
+```
 
 
 

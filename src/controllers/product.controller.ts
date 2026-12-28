@@ -19,8 +19,10 @@ export const getProduct = async (req: Request, res: Response) => {
   if (cached) return res.json(JSON.parse(cached));
 
   const product = await Product.findById(req.params.id);
+  if (!product) return res.status(404).json({ message: "Product not found" });
+
   await redis.setex(key, 60, JSON.stringify(product));
-  res.json(product);
+  return res.json(product);
 };
 
 // create product
