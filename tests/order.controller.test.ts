@@ -12,14 +12,43 @@ describe("order.controller", () => {
   const originalCreate = Order.create;
   const originalFindById = Order.findById;
   const originalIncr = redis.incr;
+  const originalEval = redis.eval;
+  const originalSet = redis.set;
 
   afterEach(() => {
     Order.create = originalCreate;
     Order.findById = originalFindById;
     redis.incr = originalIncr;
+    redis.eval = originalEval;
+    redis.set = originalSet;
   });
 
-  it("createOrder persists order bound to authenticated user", async () => {
+  it("createOrder rejects missing productId and missing stock reservations", async () => {
+    const missingRes = createMockResponse();
+    await createOrder(asReq({ user: { id: "u-7", role: "user" }, body: {} }), asRes(missingRes));
+    assert.equal(missingRes.statusCode, 400);
+
+    let createCalled = false;
+    redis.eval = (async () => 0) as unknown as typeof redis.eval;
+    Order.create = (async () => {
+      createCalled = true;
+      return {};
+    }) as unknown as typeof Order.create;
+
+    const noResv = createMockResponse();
+    await createOrder(asReq({ user: { id: "u-7", role: "user" }, body: { productId: "p-3" } }), asRes(noResv));
+    assert.equal(noResv.statusCode, 409);
+    assert.equal(createCalled, false);
+  });
+
+  it("createOrder atomically consumes reservation and binds order to authenticated user", async () => {
+    let consumedKey = "";
+    redis.eval = (async (_script: string, numKeys: number, key: string) => {
+      assert.equal(numKeys, 1);
+      consumedKey = key;
+      return 1;
+    }) as unknown as typeof redis.eval;
+
     let payload: Record<string, unknown> = {};
     Order.create = (async (doc: Record<string, unknown>) => {
       payload = doc;
@@ -30,7 +59,26 @@ describe("order.controller", () => {
     await createOrder(asReq({ user: { id: "u-7", role: "user" }, body: { productId: "p-3" } }), asRes(res));
 
     assert.equal(res.statusCode, 201);
+    assert.equal(consumedKey, "reservation:p-3:u-7");
     assert.deepEqual(payload, { userId: "u-7", productId: "p-3" });
+  });
+
+  it("createOrder restores reservation token when Order.create fails", async () => {
+    let restoredKey = "";
+    redis.eval = (async () => 1) as unknown as typeof redis.eval;
+    redis.set = (async (key: string) => {
+      restoredKey = key;
+      return "OK";
+    }) as unknown as typeof redis.set;
+    Order.create = (async () => {
+      throw new Error("mongo unavailable");
+    }) as unknown as typeof Order.create;
+
+    await assert.rejects(
+      () => createOrder(asReq({ user: { id: "u-7", role: "user" }, body: { productId: "p-9" } }), asRes(createMockResponse())),
+      /mongo unavailable/
+    );
+    assert.equal(restoredKey, "reservation:p-9:u-7");
   });
 
   it("cancelOrder rejects missing orders, non-owners, and double cancellations", async () => {

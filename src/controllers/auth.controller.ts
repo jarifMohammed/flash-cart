@@ -42,6 +42,8 @@ export const login = async (req: Request, res: Response) => {
   );
   if (!match) return res.status(401).json({ msg: "Invalid" });
 
-  const token = jwt.sign({ id: user._id, role: user.role }, ENV.JWT_SECRET);
+  const token = jwt.sign({ id: user._id, role: user.role }, ENV.JWT_SECRET, {
+    expiresIn: "1h",
+  });
   return res.json({ token });
 };

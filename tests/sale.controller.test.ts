@@ -58,23 +58,28 @@ describe("sale.controller", () => {
     assert.deepEqual(stockedRes.body, { stock: 17 });
   });
 
-  it("reserveStock uses atomic Lua script and handles available vs exhausted stock", async () => {
-    let keyArg = "";
-    redis.eval = (async (_script: string, numKeys: number, key: string) => {
-      assert.equal(numKeys, 1);
-      keyArg = key;
+  it("reserveStock atomically decrements stock, issues per-user TTL token, and handles duplicate/out-of-stock", async () => {
+    let capturedArgs: unknown[] = [];
+    redis.eval = (async (_script: string, numKeys: number, ...args: unknown[]) => {
+      assert.equal(numKeys, 2);
+      capturedArgs = args;
       return 1;
     }) as unknown as typeof redis.eval;
 
     const okRes = createMockResponse();
-    await reserveStock(asReq({ params: { id: "p-9" } }), asRes(okRes));
+    await reserveStock(asReq({ params: { id: "p-9" }, user: { id: "u-5", role: "user" } }), asRes(okRes));
     assert.equal(okRes.statusCode, 200);
-    assert.equal(keyArg, "stock:p-9");
-    assert.deepEqual(okRes.body, { message: "Stock reserved" });
+    assert.deepEqual(capturedArgs, ["stock:p-9", "reservation:p-9:u-5", 300]);
+    assert.deepEqual(okRes.body, { message: "Stock reserved", expiresInSeconds: 300 });
+
+    redis.eval = (async () => 2) as unknown as typeof redis.eval;
+    const dupRes = createMockResponse();
+    await reserveStock(asReq({ params: { id: "p-9" }, user: { id: "u-5", role: "user" } }), asRes(dupRes));
+    assert.equal(dupRes.statusCode, 409);
 
     redis.eval = (async () => 0) as unknown as typeof redis.eval;
     const outRes = createMockResponse();
-    await reserveStock(asReq({ params: { id: "p-9" } }), asRes(outRes));
+    await reserveStock(asReq({ params: { id: "p-9" }, user: { id: "u-5", role: "user" } }), asRes(outRes));
     assert.equal(outRes.statusCode, 400);
     assert.deepEqual(outRes.body, { message: "Out of stock" });
   });

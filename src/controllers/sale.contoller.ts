@@ -17,35 +17,56 @@ export const getStock = async (req: Request, res: Response) => {
   return res.json({ stock: Number(stock ?? 0) });
 };
 
-// Atomic check-and-decrement prevents negative stock and crash leaks between DECR/INCR.
+export const RESERVATION_TTL_SECONDS = 300;
+
+// Atomically checks stock, decrements it, and records a per-user reservation token
+// so checkout can prove stock was actually held without crashing mid-flight.
 const RESERVE_STOCK_LUA = `
+if redis.call("EXISTS", KEYS[2]) == 1 then
+  return 2
+end
 local current = tonumber(redis.call("GET", KEYS[1]) or "0")
 if current <= 0 then
   return 0
 end
 redis.call("DECR", KEYS[1])
+redis.call("SET", KEYS[2], "1", "EX", ARGV[1])
 return 1
 `;
 
 // reserve item
 export const reserveStock = async (req: Request, res: Response) => {
-  const key = `stock:${req.params.id}`;
-  const reserved = await redis.eval(RESERVE_STOCK_LUA, 1, key);
+  const productId = req.params.id;
+  const userId = req.user!.id;
+  const stockKey = `stock:${productId}`;
+  const reservationKey = `reservation:${productId}:${userId}`;
 
-  if (Number(reserved) !== 1) {
+  const result = Number(
+    await redis.eval(
+      RESERVE_STOCK_LUA,
+      2,
+      stockKey,
+      reservationKey,
+      RESERVATION_TTL_SECONDS
+    )
+  );
+
+  if (result === 2) {
+    return res
+      .status(409)
+      .json({ message: "Stock already reserved for this user" });
+  }
+  if (result !== 1) {
     return res.status(400).json({ message: "Out of stock" });
   }
 
-  return res.json({ message: "Stock reserved" });
+  return res.json({
+    message: "Stock reserved",
+    expiresInSeconds: RESERVATION_TTL_SECONDS,
+  });
 };
 
 // tarck view
 export const trackView = async (productId: string) => {
   await redis.zincrby("trending", 1, productId);
-};
-
-// trending product
-export const trending = async (_: Request, res: Response) => {
-  const data = await redis.zrevrange("trending", 0, 2, "WITHSCORES");
-  res.json(data);
 };

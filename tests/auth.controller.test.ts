@@ -78,7 +78,7 @@ describe("auth.controller", () => {
     assert.equal(wrongRes.statusCode, 401);
   });
 
-  it("login returns a signed JWT containing user id and role", async () => {
+  it("login returns a signed JWT containing user id, role, and exp claim", async () => {
     const hashed = await bcrypt.hash("correct", 4);
     User.findOne = (async () => ({ _id: "u-42", role: "admin", password: hashed })) as typeof User.findOne;
 
@@ -87,8 +87,14 @@ describe("auth.controller", () => {
 
     assert.equal(res.statusCode, 200);
     const { token } = res.body as { token: string };
-    const decoded = jwt.verify(token, ENV.JWT_SECRET) as { id: string; role: string };
+    const decoded = jwt.verify(token, ENV.JWT_SECRET) as {
+      id: string;
+      role: string;
+      exp?: number;
+      iat?: number;
+    };
     assert.equal(decoded.id, "u-42");
     assert.equal(decoded.role, "admin");
+    assert.ok(decoded.exp && decoded.iat && decoded.exp - decoded.iat === 3600);
   });
 });
